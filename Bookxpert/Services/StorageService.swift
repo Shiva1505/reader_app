@@ -1,0 +1,155 @@
+//
+//  StorageService.swift
+//  Bookxpert
+//
+//  Created by Shiva Kaushik on 19/08/25.
+//
+
+import Foundation
+import CoreData
+
+class StorageService {
+    static let shared = StorageService()
+    
+    private init() {}
+    
+    // MARK: - Core Data stack
+    
+    lazy var persistentContainer: NSPersistentContainer = {
+        let container = NSPersistentContainer(name: "Bookxpert")
+        container.loadPersistentStores(completionHandler: { (storeDescription, error) in
+            if let error = error as NSError? {
+                fatalError("Unresolved error \(error), \(error.userInfo)")
+            }
+        })
+        return container
+    }()
+    
+    var context: NSManagedObjectContext {
+        return persistentContainer.viewContext
+    }
+    
+    // MARK: - Core Data Saving support
+    
+    func saveContext() {
+        if context.hasChanges {
+            do {
+                try context.save()
+            } catch {
+                let nserror = error as NSError
+                print("Unresolved error \(nserror), \(nserror.userInfo)")
+            }
+        }
+    }
+    
+    // MARK: - Article Operations
+    
+    func saveArticles(_ articles: [Article]) {
+        // Delete existing articles if needed (for refresh)
+        // deleteAllArticles()
+        
+        for article in articles {
+            saveArticle(article)
+        }
+        
+        saveContext()
+    }
+    
+    func saveArticle(_ article: Article) {
+        // Check if article already exists
+        let fetchRequest: NSFetchRequest<CachedArticle> = CachedArticle.fetchRequest()
+        fetchRequest.predicate = NSPredicate(format: "id == %@", article.id)
+        
+        do {
+            let results = try context.fetch(fetchRequest)
+            
+            let cachedArticle: CachedArticle
+            
+            if let existingArticle = results.first {
+                // Update existing article
+                cachedArticle = existingArticle
+            } else {
+                // Create new article
+                cachedArticle = CachedArticle(context: context)
+                cachedArticle.id = article.id
+            }
+            
+            // Update properties
+            cachedArticle.title = article.title
+            cachedArticle.desc = article.description
+            cachedArticle.content = article.content
+            cachedArticle.author = article.author
+            cachedArticle.publishedAt = article.publishedAt
+            cachedArticle.url = article.url
+            cachedArticle.urlToImage = article.urlToImage
+            
+        } catch {
+            print("Error saving article: \(error)")
+        }
+    }
+    
+    func fetchAllArticles() -> [Article] {
+        let fetchRequest: NSFetchRequest<CachedArticle> = CachedArticle.fetchRequest()
+        fetchRequest.sortDescriptors = [NSSortDescriptor(key: "publishedAt", ascending: false)]
+        
+        do {
+            let cachedArticles = try context.fetch(fetchRequest)
+            return cachedArticles.compactMap { cachedArticleToArticle($0) }
+        } catch {
+            print("Error fetching articles: \(error)")
+            return []
+        }
+    }
+    
+    func searchArticles(with query: String) -> [Article] {
+        let fetchRequest: NSFetchRequest<CachedArticle> = CachedArticle.fetchRequest()
+        fetchRequest.predicate = NSPredicate(format: "title CONTAINS[cd] %@ OR desc CONTAINS[cd] %@ OR content CONTAINS[cd] %@", query, query, query)
+        fetchRequest.sortDescriptors = [NSSortDescriptor(key: "publishedAt", ascending: false)]
+        
+        do {
+            let cachedArticles = try context.fetch(fetchRequest)
+            return cachedArticles.compactMap { cachedArticleToArticle($0) }
+        } catch {
+            print("Error searching articles: \(error)")
+            return []
+        }
+    }
+    
+    func deleteAllArticles() {
+        let fetchRequest: NSFetchRequest<NSFetchRequestResult> = CachedArticle.fetchRequest()
+        let deleteRequest = NSBatchDeleteRequest(fetchRequest: fetchRequest)
+        
+        do {
+            try context.execute(deleteRequest)
+            saveContext()
+        } catch {
+            print("Error deleting all articles: \(error)")
+        }
+    }
+    
+    // MARK: - Helper Methods
+    
+    private func cachedArticleToArticle(_ cachedArticle: CachedArticle) -> Article? {
+        guard let id = cachedArticle.id,
+              let title = cachedArticle.title,
+              let publishedAt = cachedArticle.publishedAt,
+              let url = cachedArticle.url else {
+            return nil
+        }
+        
+        return Article(
+            id: id,
+            title: title,
+            description: cachedArticle.desc,
+            content: cachedArticle.content,
+            author: cachedArticle.author,
+            publishedAt: publishedAt,
+            url: url,
+            urlToImage: cachedArticle.urlToImage
+        )
+    }
+}
+
+// MARK: - Core Data Fetch Request Extension
+
+// Note: fetchRequest() is automatically generated by Core Data
